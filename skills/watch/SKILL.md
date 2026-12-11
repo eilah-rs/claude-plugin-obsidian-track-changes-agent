@@ -16,7 +16,8 @@ Watch: $ARGUMENTS
    Tell the human, in one line, that you are watching and will answer in the note.
 2. When it exits:
    - **0, new marks:** `list` the note, then answer each of the human's marks in the document. A comment
-     asking for a change: a `suggest` with `--why`, then `resolve <comment> --addressed-by <suggestion>`
+     asking for a change: a `suggest` with `--why` on text that stops short of the comment (the command
+     refuses a suggestion that would swallow it), then `resolve <comment> --addressed-by <suggestion>`
      (the comment stays, acknowledged). A question, or a disagreement: reply with `comment --as editor
      --on <mark>`. A comment that needs no reply and no change (a note, a `done` you verified): `acknowledge`
      it. Skip threads `list` shows as `[acknowledged by …]`; a thread marked only `[resolved …]` is the

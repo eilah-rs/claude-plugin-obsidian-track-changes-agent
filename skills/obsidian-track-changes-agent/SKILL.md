@@ -52,14 +52,22 @@ board tracks work, not wording. Pick by the shape of the answer, not by habit.
 {author="Claude (editor)" date="2026-10-15"--removed text--}
 {author="Claude (editor)" date="2026-10-15"~~old text~>new text~~}
 {author="Claude (checker)" date="2026-10-15">>a comment<<}
-{==highlighted==}
+{author="Claude (checker)" date="2026-10-15"==exact span==}{author="Claude (checker)" date="2026-10-15">>a comment on it<<}
+{author="Claude (editor)" date="2026-10-15"=+text an agent drafted in+=}
 ```
 
 - **Who wrote it is the author.** A mark signed `Claude (<role>)` is an agent's. Any other author,
   or none, is the human's.
 - **One line per mark.** The command writes each mark on one line; only `revise` writes a mark that
   spans lines, which Track Changes reads as one card.
-- **A comment right after a suggestion is attached to it.** The editor's `--why` lands there.
+- **A comment right after a suggestion is attached to it.** The editor's `--why` lands there. So does
+  anyone else's comment that already sits there: Track Changes shows it inside the suggestion's card, and
+  accepting or rejecting the suggestion deletes it. The command refuses a suggestion or highlight that would
+  end right before an existing comment; pick text that stops a word short, or answer the comment instead.
+- **A highlight right before a comment is its anchor.** `comment --span` writes the pair, and the card
+  quotes the span. Only signed highlights; an unsigned one is the human's.
+- **`{=+ … +=}` is AI-written text**, not a review mark: no card, never accepted or rejected. `list` and
+  `check` show it; write it only when the human asked you to draft text into the note.
 
 ## 4. Unaccepted means undecided
 
@@ -122,10 +130,11 @@ $T tidy    $N --as editor                    # after the human resolved a block:
 # anyone comments
 $T comment $N --as checker --text "source for this figure?" --after "grew 40 %"
 $T comment $N --as checker --text "this changes the meaning" --on 4
+$T comment $N --as reviewer --text "which release?" --span "the next release"   # highlight + comment, one card
 
 # the editor answers the human
 $T accept  $N 2 --as editor                  # the human's suggestion 2, no comment attached
-$T resolve $N 6 --as editor                  # remove an agent's own comment (withdraw it)
+$T resolve $N 6 --as editor                  # remove an agent's own comment (withdraw it; its --span highlight goes too)
 $T resolve $N 7 --as editor --addressed-by 8 # the human's comment 7, answered by suggestion 8: kept, acknowledged, quoted by 8
 $T acknowledge $N 9 --as editor              # thread of comment 9 received and processed; stays in the note
 
@@ -170,8 +179,9 @@ obsidian-track-changes-agent watch notes/draft.md            # or a folder: watc
 - It remembers what it reported (state outside the vault), so a re-armed watcher neither repeats
   nor misses marks, including marks that arrived while no watcher ran. Its first run ever treats
   existing marks as seen; `--report-existing` includes them.
-- For each comment of the human's: a request for a change gets a suggestion with the reason; a
-  question, or a disagreement, gets a reply (`comment --as editor`).
+- For each comment of the human's: a request for a change gets a suggestion with the reason, on text
+  that stops short of the comment; a question, or a disagreement, gets a reply (`comment --as editor`).
+  Reply first, then suggest, so the answer and the change are separate cards.
 
 ## 8. How each write is made safe
 

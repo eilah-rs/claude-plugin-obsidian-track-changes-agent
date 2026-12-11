@@ -301,13 +301,18 @@ class Resolve(Vault):
     def test_humans_comment_needs_a_suggestion_addressing_it(self):
         self.write('Old wording here. {author="Pat Example">>shorter please<<}\n')
         self.refused("resolve", self.note, "1", "--as", "editor", needle="--addressed-by")
-        self.ok("suggest", self.note, "--as", "editor", "--old", "Old wording here.", "--new", "Short.")
+        # Ending the suggestion at the comment would pull the comment into its card: refused.
+        self.refused("suggest", self.note, "--as", "editor", "--old", "Old wording here.", "--new", "Short.",
+                     needle="right before comment 1")
+        self.ok("suggest", self.note, "--as", "editor", "--old", "Old wording", "--new", "Short")
         self.ok("resolve", self.note, "2", "--as", "editor", "--addressed-by", "1")
         ms = self.marks()
         # The human's comment stays (the record), acknowledged; the quoted note sits by the suggestion.
         self.assertEqual([(m["kind"], m["author"]) for m in ms],
                          [("substitution", "Claude (editor)"), ("comment", "Claude (editor)"), ("comment", "Pat Example")])
         self.assertIn('"shorter please"', ms[1]["text"])
+        self.assertIn("Pat Example's comment", ms[1]["text"])
+        self.assertNotIn("the human", ms[1]["text"])
         self.assertEqual(ms[2]["text"], "shorter please")
         self.assertEqual(ms[2]["acknowledged_by"], "Claude (editor)")
         self.assertRegex(ms[2]["acknowledged"], r"^\d{4}-\d{2}-\d{2}$")
@@ -316,6 +321,57 @@ class Resolve(Vault):
     def test_addressed_by_must_be_the_editors_pending_suggestion(self):
         self.write(f'{HUMAN_SUB} {{author="Pat Example">>hm<<}}\n')
         self.refused("resolve", self.note, "2", "--as", "editor", "--addressed-by", "1", needle="not a pending suggestion")
+
+
+class Capture(Vault):
+    """A new mark that ends right before someone's comment would take the comment into its card."""
+    def test_insert_before_a_comment_is_refused(self):
+        self.write('We ship {author="Pat Example">>when?<<} soon.\n')
+        self.refused("suggest", self.note, "--as", "editor", "--insert", " today", "--after", "We ship",
+                     needle="right before comment 1")
+        self.ok("suggest", self.note, "--as", "editor", "--insert", "today ", "--before", "soon.")
+
+    def test_a_space_still_attaches(self):
+        self.write('Old wording. \t{author="Pat Example">>hm<<}\n')
+        self.refused("suggest", self.note, "--as", "editor", "--old", "Old wording.", "--new", "New.", needle="right before")
+
+    def test_resolve_addressed_by_refuses_a_thread_rooted_on_an_agent(self):
+        self.write('{author="Claude (editor)" date="2026-12-11"~~a~>b~~}{author="Claude (editor)" date="2026-12-11">>why<<}'
+                   '{author="Pat Example">>not this<<} tail\n'
+                   'Other text to change.\n')
+        self.ok("suggest", self.note, "--as", "editor", "--old", "Other text", "--new", "Some text")
+        self.refused("resolve", self.note, "3", "--as", "editor", "--addressed-by", "4", needle="comment --on")
+
+
+class Span(Vault):
+    def test_comment_span_writes_a_signed_anchor(self):
+        self.write("Only this exact phrase needs a source.\n")
+        self.ok("comment", self.note, "--as", "reviewer", "--text", "source?", "--span", "this exact phrase")
+        hl, c = self.marks()
+        self.assertEqual((hl["kind"], hl["author"], hl["text"]), ("highlight", "Claude (reviewer)", "this exact phrase"))
+        self.assertEqual((c["kind"], c["author"], c["start"]), ("comment", "Claude (reviewer)", hl["end"]))
+        self.assertEqual(self.ok("check", self.note).strip().splitlines()[-1][:3], "OK:")
+
+    def test_resolving_the_only_comment_drops_its_anchor(self):
+        self.write("Only this exact phrase needs a source.\n")
+        self.ok("comment", self.note, "--as", "editor", "--text", "source?", "--span", "this exact phrase")
+        self.ok("resolve", self.note, "2", "--as", "editor")
+        self.assertEqual(self.read(), "Only this exact phrase needs a source.\n")
+
+    def test_span_and_on_are_exclusive(self):
+        self.write("abc def\n")
+        self.refused("comment", self.note, "--as", "editor", "--text", "x", "--span", "abc", "--after", "def",
+                     needle="one of")
+
+
+class AiText(Vault):
+    def test_parsed_listed_and_never_accepted(self):
+        self.write('{author="Claude (editor)" date="2026-12-11"=+drafted line+=} rest\n')
+        (m,) = self.marks()
+        self.assertEqual((m["kind"], m["text"], m["author"]), ("ai-text", "drafted line", "Claude (editor)"))
+        self.assertIn("ai-text", self.ok("list", self.note))
+        self.ok("check", self.note)
+        self.refused("accept", self.note, "1", "--as", "editor", needle="nothing to accept")
 
 
 class Acknowledge(Vault):

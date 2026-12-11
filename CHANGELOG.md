@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.12 (2026-12-11)
+
+- Fixed: `suggest` (and `suggest --insert`) placed the new mark directly before an existing comment, so Track Changes showed that comment, often the human's own request, inside the suggestion's card, after the editor's `--why`, and accepting or rejecting the suggestion deleted it. Such a write is now refused with a hint to stop a word short or to reply with `comment --on`.
+- Fixed: `resolve N --addressed-by M` put `acknowledged=` on the thread's root even when the root was an agent's comment rather than the human's, so the human's comment looked unhandled. It now refuses that case and points to `comment --on`.
+- Changed: the note `resolve --addressed-by` writes names the comment's author ("Addresses Pat's comment: …") instead of "the human's comment".
+- Added: `comment --span TEXT` writes a signed highlight on TEXT with the comment right after it, so the card quotes the exact span. `resolve` on that comment, when it is the only one, removes the highlight too.
+- Added: `{=+ … +=}` (AI-written text) is parsed: `list` and `check` show it, and `accept` refuses it.
+
 ## 0.1.11 (2026-10-20)
 
 - Added: `acknowledge <note> N --as <role>` marks a comment thread received and processed (`acknowledged="<date>" acknowledged-by="Claude (<role>)"` on its root comment) and leaves it in the note. `list` shows `[acknowledged by …]` and the human's `[resolved …]` (the Track Changes fork's done-flag, written only from Obsidian), also in `--json`.

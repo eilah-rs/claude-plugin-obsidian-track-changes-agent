@@ -128,7 +128,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-VERSION = "0.1.11"
+VERSION = "0.1.12"
 PROG = "obsidian-track-changes-agent"
 
 
@@ -176,8 +176,10 @@ def describe_hold(hold):
 
 
 KINDS = {"++": ("addition", "++"), "--": ("deletion", "--"), "~~": ("substitution", "~~"),
-         ">>": ("comment", "<<"), "==": ("highlight", "==")}
-OPEN = re.compile(r"\{(\+\+|--|~~|>>|==)")
+         ">>": ("comment", "<<"), "==": ("highlight", "=="), "=+": ("ai-text", "+=")}
+# ai-text ({=+…+=}): prose an agent inserted while drafting. Track Changes shows it as a subtle
+# highlight with no card; nobody accepts or rejects it. Listed and checked, never resolved here.
+OPEN = re.compile(r"\{(\+\+|--|~~|>>|==|=\+)")
 SIG = re.compile(r'^\{[^{}]*\}@@', re.S)              # Inkling: {"author":…}@@
 TC_SIG = re.compile(r'^(?:[A-Za-z][\w-]*="[^"{}\n]*"\s*)+')   # Track Changes: author="…" date="…"
 ATTR_RE = re.compile(r'([A-Za-z][\w-]*)="([^"{}\n]*)"')       # one key="value" pair of that prefix
@@ -196,7 +198,7 @@ def parse(text):
     """Every mark as a dict, in file order. Track Changes' prefix form
     ({author="…"++…++}) is recognised too, for listing and checking."""
     marks, i = [], 0
-    pat = re.compile(r'\{(?:[A-Za-z][\w-]*="[^"{}\n]*"\s*)*(\+\+|--|~~|>>|==)')
+    pat = re.compile(r'\{(?:[A-Za-z][\w-]*="[^"{}\n]*"\s*)*(\+\+|--|~~|>>|==|=\+)')
     while True:
         m = pat.search(text, i)
         if not m:
@@ -371,10 +373,10 @@ FORMAT = "trackchanges"      # set from --format
 
 
 def mark(op, role, body):
-    """One signed mark. op: '++', '--', '~~' (body 'old~>new'), '>>'.
+    """One signed mark. op: '++', '--', '~~' (body 'old~>new'), '>>', '==' (a comment's anchor).
     inkling:       {++{"author":"Claude (editor)","time":<unix s>}@@body++}
     trackchanges:  {author="Claude (editor)" date="YYYY-MM-DD"++body++}"""
-    close = {"++": "++", "--": "--", "~~": "~~", ">>": "<<"}[op]
+    close = {"++": "++", "--": "--", "~~": "~~", ">>": "<<", "==": "=="}[op]
     if FORMAT == "trackchanges":
         return f'{{author="Claude ({role})" date="{time.strftime("%Y-%m-%d")}"{op}{body}{close}}}'
     sig = json.dumps({"author": f"Claude ({role})", "time": int(time.time())},
@@ -592,6 +594,26 @@ def cmd_is_open(a):
     return 0 if o else 1
 
 
+def attached_at(text, at, marks):
+    """The comment that starts at offset `at` (only spaces or tabs before it), if any: a mark
+    written to end at `at` would take that comment, and the rest of its thread, into its card."""
+    for mk in marks:
+        if mk["kind"] == "comment" and mk["start"] >= at and re.fullmatch(r"[ \t]*", text[at:mk["start"]]):
+            return mk
+    return None
+
+
+def refuse_capture(text, at, marks, what):
+    c = attached_at(text, at, marks)
+    if c is None:
+        return
+    n = marks.index(c) + 1
+    raise Refused(f"{what} would end right before comment {n} ({c.get('author') or 'unsigned'}: "
+                  f"{one_line(c.get('text', ''))[:60]!r}), so Track Changes would show that comment inside the new "
+                  "card, and accepting or rejecting the card would delete it. Choose text that stops at least a word "
+                  f"short of the comment, or answer the comment instead (`comment --on {n}`)")
+
+
 def cmd_suggest(a):
     need_editor(a.role, "suggest text changes")
     why = mark(">>", a.role, one_line(a.why)) if a.why else ""
@@ -605,10 +627,12 @@ def cmd_suggest(a):
             m = find_unique(text, anchor, marks)
             new_mark = mark("++", a.role, one_line(a.insert)) + why
             at = m.end() if a.after else m.start()
+            refuse_capture(text, at, marks, "the insertion")
             return text[:at] + new_mark + text[at:]
         if a.old is None:
             raise Refused("give --old (with --new to replace, without to delete) or --insert")
         m = find_unique(text, a.old, marks)
+        refuse_capture(text, m.end(), marks, "the suggestion")
         old = one_line(m.group(0))
         new_mark = (mark("~~", a.role, f"{old}~>{one_line(a.new)}") if a.new is not None
                     else mark("--", a.role, old)) + why
@@ -631,12 +655,19 @@ def cmd_comment(a):
     def change(text):
         new_mark = mark(">>", a.role, one_line(a.text))
         marks = parse(text)
+        if a.span:
+            if a.on is not None or a.after:
+                raise Refused("give one of --span, --on or --after")
+            m = find_unique(text, a.span, marks)
+            refuse_capture(text, m.end(), marks, "the highlight")
+            anchor = mark("==", a.role, one_line(m.group(0)))
+            return text[:m.start()] + anchor + new_mark + text[m.end():]
         if a.on is not None:
             at = pick(text, a.on)["end"]
         elif a.after:
             at = find_unique(text, a.after, marks).end()
         else:
-            raise Refused("give --on N (comment on mark N) or --after TEXT")
+            raise Refused("give --on N (comment on mark N), --after TEXT or --span TEXT")
         at = after_thread(text, at, marks)
         # Joining a thread reopens it: the human's resolved= and any acknowledged= on its root go.
         last = next((i for i, m in enumerate(marks) if m["kind"] == "comment" and m["end"] == at), None)
@@ -689,6 +720,8 @@ def cmd_accept(a):
         mk = pick(text, a.n)
         if mk["kind"] == "comment":
             raise Refused(f"mark {a.n} is a comment; use `resolve`")
+        if mk["kind"] in ("highlight", "ai-text"):
+            raise Refused(f"mark {a.n} is a {mk['kind']}, not a suggestion; there is nothing to accept")
         if is_agent(mk.get("author")):
             raise Refused(f"mark {a.n} is {mk['author']}'s suggestion; only the human accepts or rejects agents' "
                           "suggestions, in Obsidian")
@@ -1196,6 +1229,13 @@ def cmd_resolve(a):
         if mk["kind"] != "comment":
             raise Refused(f"mark {a.n} is a {mk['kind']}, not a comment")
         if is_agent(mk.get("author")):
+            marks = parse(text)
+            i = a.n - 1
+            prev = marks[i - 1] if i > 0 else None
+            if (prev and prev["kind"] == "highlight" and prev["end"] == mk["start"]
+                    and prev.get("author") == mk.get("author") and thread_of(text, marks, i) == [i]):
+                # the agent's own anchor goes with its only comment: the highlighted text stays
+                return text[:prev["start"]] + prev["text"] + text[mk["end"]:]
             return text[:mk["start"]] + text[mk["end"]:]
         # The human's comment: only once a pending editor suggestion addresses it.
         if a.addressed_by is None:
@@ -1206,11 +1246,17 @@ def cmd_resolve(a):
             raise Refused(f"mark {a.addressed_by} is not a pending suggestion of yours "
                           f"({sug['kind']} by {sug.get('author') or 'unsigned'}); the human must see a change")
         quoted = one_line(mk["text"]).replace("<<}", "<< }")
-        note = mark(">>", a.role, f"Addresses the human's comment: \"{quoted}\"")
+        who = f"{mk['author']}'s comment" if mk.get("author") else "this comment"
+        note = mark(">>", a.role, f"Addresses {who}: \"{quoted}\"")
         # The human's comment stays where it is (the record), acknowledged on its root; the
         # quoted note goes right after the suggestion (and after any comments already attached).
         marks = parse(text)
         root = marks[thread_of(text, marks, a.n - 1)[0]]
+        if root is not mk and is_agent(root.get("author")):
+            # The thread is rooted on an agent's comment (often a suggestion's --why), so the flag
+            # would land on the agent's words and the human's comment would look unhandled.
+            raise Refused(f"comment {a.n} is inside a thread that starts with {root['author']}'s comment, "
+                          "so it can't be acknowledged on its own. Reply to it with `comment --on` instead")
         me = f"Claude ({a.role})"
         kept = set_prefix(text, root, {ACKED: time.strftime("%Y-%m-%d"), ACKED_BY: me})
         sug_end = sug["end"] + (len(kept) - len(text) if root["start"] < sug["start"] else 0)
@@ -1341,6 +1387,7 @@ def main(argv=None):
     s.add_argument("--after"); s.add_argument("--before"); s.add_argument("--why")
     s = add("comment", True); s.add_argument("--text", required=True)
     s.add_argument("--on", type=int); s.add_argument("--after")
+    s.add_argument("--span", help="exact text to highlight; the comment's card quotes it")
     s = sub.add_parser("watch", help="wait for the human's new marks; exit with a summary")
     s.add_argument("paths", nargs="+", help="notes, or folders (with --pattern)")
     s.add_argument("--pattern", default="*.md", help="glob inside a folder (e.g. 'variant-*.md')")
